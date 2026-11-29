@@ -9,7 +9,7 @@ An ESP32 plant-condition monitor built on **ESP-IDF** and **FreeRTOS**. It sampl
 | **Board** | ESP32-WROOM-32 DevKit V1 |
 | **Framework** | ESP-IDF 5.1.4 (integrated FreeRTOS), built with PlatformIO |
 | **Language** | C |
-| **Author** | Jesser Neri, Section: B186 |
+| **Author** | Jesser Neri, JC Redelosa, Alwyn Reuyan, Section: B186 |
 
 ---
 
