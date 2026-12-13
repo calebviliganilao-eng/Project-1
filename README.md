@@ -1,4 +1,4 @@
-# Smart Plant Monitoring System
+# Smart Plant Monitoring System — Caleb Viliganilao
 
 An ESP32 plant-condition monitor built on **ESP-IDF** and **FreeRTOS**. It samples air temperature, relative humidity and a soil-moisture input, classifies the plant's condition, publishes readings over **MQTT**, and sends event-driven alerts through **Gmail, WhatsApp, Discord and Mastodon**.
 
@@ -7,9 +7,10 @@ An ESP32 plant-condition monitor built on **ESP-IDF** and **FreeRTOS**. It sampl
 | **Course** | BCA152 Microcontrollers, Project No. 1 |
 | **Institution** | Mindanao State University – Iligan Institute of Technology, College of Computer Studies |
 | **Board** | ESP32-WROOM-32 DevKit V1 |
-| **Framework** | ESP-IDF 5.1.4 (integrated FreeRTOS), built with PlatformIO |
+| **Framework** | ESP-IDF 5.1.1 (integrated FreeRTOS), built with PlatformIO |
 | **Language** | C |
-| **Author** | Jesser Neri, JC Redelosa, Alwyn Reuyan, Section: B186 |
+| **Personalized for** | Caleb Viliganilao |
+| **Original authors** | Jesser Neri, JC Redelosa, Alwyn Reuyan, Section: B186 |
 
 ---
 
@@ -125,7 +126,7 @@ The system converts the potentiometer's raw ADC reading into a simulated soil-mo
 
 ```c
 moisture_pct = clamp(
-    (raw_dry - raw) * 100 / (raw_dry - raw_wet),
+    (4095 - raw) * 100 / 4095,
     0,
     100
 );
@@ -135,14 +136,13 @@ moisture_pct = clamp(
 
 | Parameter | Value |
 |---|---|
-| `raw_dry` | 2800 ADC |
-| `raw_wet` | 1200 ADC |
+| ADC endpoints | 4095 = 0% simulated moisture; 0 = 100% |
 | Response direction | Higher raw ADC values indicate DRY conditions; lower raw ADC values indicate WET conditions. |
 | DRY threshold | Moisture below 30% |
 | NORMAL band | Moisture from 30% to 75% |
 | WET threshold | Moisture above 75% |
 | Hysteresis band | 5% |
-| Confirmation | 3 consecutive valid readings before confirming a state change. |
+| Confirmation | 2 consecutive valid readings before confirming a state change. |
 
 ### Sensor validation
 
@@ -158,7 +158,7 @@ The system validates sensor readings before using them for plant-condition class
 
 Hysteresis prevents frequent switching between plant conditions when readings fluctuate near a threshold.
 
-The system requires three consecutive valid readings before confirming a state change.
+The system requires two consecutive valid readings before confirming a state change.
 
 | Current state | Condition | Result |
 |---|---|---|
@@ -191,9 +191,7 @@ The system generates notifications when a significant plant-condition event occu
 
 ### Notification cooldown
 
-Repeated identical alerts are suppressed using a cooldown period of **15 minutes (900 seconds)**.
-
-This prevents repeated notifications for the same condition while allowing sensor monitoring and MQTT publishing to continue.
+The cooldown is **0 seconds**. Confirmed state changes can notify immediately; remaining in the same state does not generate repeated events.
 
 Demo triggers can bypass the cooldown for demonstration purposes.
 
@@ -299,7 +297,7 @@ Generated or local files that are not part of the source tree: `.pio/` (Platform
 ### Requirements
 
 - Visual Studio Code with the PlatformIO extension
-- ESP-IDF 5.1.4 (installed by PlatformIO)
+- ESP-IDF 5.1.1 (installed by PlatformIO)
 - ESP32-WROOM-32 DevKit V1 and a USB data cable
 - A 2.4 GHz Wi-Fi network with Internet access
 - Accounts for the services in [section 6](#6-notification-policy-and-channels)
@@ -308,7 +306,7 @@ Generated or local files that are not part of the source tree: `.pio/` (Platform
 
 ### Configure
 
-1. In the project root, copy `config.example.h` to `config.h`.
+1. This local copy includes an ignored `config.h` with placeholders. Edit it with your own credentials. On a fresh clone, copy `config.example.h` to `config.h`.
 2. Fill in the values below. Never commit this file.
 
 | Setting | Where to get it |
@@ -319,13 +317,24 @@ Generated or local files that are not part of the source tree: `.pio/` (Platform
 | CallMeBot API key and phone | Activate through the CallMeBot WhatsApp bot |
 | Discord webhook URL | Channel → Integrations → Webhooks |
 | Mastodon instance URL and access token | Preferences → Development → New application (scope `write:statuses`) |
-| `raw_dry`, `raw_wet` | Calibration (section 5) |
+| Potentiometer direction | Swap its two outer wires if you want the knob to turn the other way. |
+
+### Caleb's local setup
+
+- Board: regular ESP32 DevKit; DHT11 DATA on GPIO13; potentiometer wiper on GPIO34. Use 3.3 V and common ground.
+- MQTT client ID: `caleb-viliganilao-plant01-esp32`.
+- MQTT subscriptions: `bca152/caleb-viliganilao/plant01/#`.
+- Fill in your own Wi-Fi and notification-service values in `config.h`; placeholders do not connect to your accounts.
+- This copy pins PlatformIO Espressif32 6.4.0 / ESP-IDF 5.1.1 and places build output outside paths containing spaces.
+- Validation on 2026-12-13: `pio run` passed without compiler warnings; `pio check` passed across `src/` and `components/` with 0 high, 0 medium and 35 low unused-function findings.
+- No hardware has been flashed or tested as part of preparing this copy.
 
 ### Build, flash, monitor
 
 ```powershell
 pio run                              # build
-pio run -t upload                    # flash
+pio check                            # static analysis; no ESP32 required
+pio run -t upload --upload-port COM3  # flash; replace COM3 with your port
 pio device monitor -p COM3 -b 115200 # replace COM3 with your port
 ```
 
@@ -346,7 +355,7 @@ pio device monitor -p COM3 -b 115200 # replace COM3 with your port
 
 The system's operation and notification outputs were documented through screenshots and photos. These provide visual evidence of sensor readings, plant condition alerts, sensor fault notifications, and successful message delivery through the configured notification channels.
 
-The collected testing evidence is available in `docs/results/`.
+The original authors' testing evidence is available in `docs/results/`. These screenshots do not represent tests of Caleb Viliganilao's hardware or service accounts.
 
 ```text
 EVENT GENERATED: Type=2, Reason=Soil is too DRY
@@ -367,7 +376,7 @@ PLANT EVENT: Type=2 | Moisture=6.1%
 ![Gmail DRY alert](docs/results/03_gmail_dry_alert.webp)
 ![CallMeBot alerts](docs/results/04_callmebot_alerts.webp)
 
-### Build Verification
+### Original project build verification
 
 | Item | Details |
 |---|---|
@@ -376,7 +385,7 @@ PLANT EVENT: Type=2 | Moisture=6.1%
 | Status | PASS |
 | Result | Firmware compiled successfully. One flash memory size mismatch warning was reported. |
 
-### Static Analysis
+### Original project static analysis
 
 | Item | Details |
 |---|---|
@@ -402,7 +411,7 @@ The three low-severity findings were unused-function warnings involving
 
 | Component | Purpose | License |
 |---|---|---|
-| ESP-IDF 5.1.4 | Framework, FreeRTOS, networking, and TLS | Apache-2.0 |
+| ESP-IDF 5.1.1 | Framework, FreeRTOS, networking, and TLS | Apache-2.0 |
 | DHT sensor driver | Reading temperature and humidity from the DHT11 sensor | Verify from dependency license |
 | MQTT component | MQTT communication and sensor data publishing | Verify from dependency license |
 | Gmail SMTP | Sending email notifications through Gmail | Service (not a bundled software dependency) |
@@ -419,4 +428,4 @@ The three low-severity findings were unused-function warnings involving
 
 ---
 
-**Repository:** https://github.com/kentjesserneri-del/Smart-Plant-Monitoring
+**Original source repository:** https://github.com/kentjesserneri-del/Smart-Plant-Monitoring

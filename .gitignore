@@ -15,3 +15,7 @@ managed_components/
 .vscode/
 .DS_Store
 config.h
+# Local validation logs
+build-caleb.log
+check-caleb.log
+upload-caleb.log

@@ -288,20 +288,16 @@ bool monitor_evaluate(
     }
 
     /*
-     * Mark the initial report as handled after the first
-     * confirmed valid state, even if that state follows a fault.
+     * Send the confirmed event.
      */
+    bool emit = event_type != EVENT_NONE && should_emit(event_type);
+
+    /* Mark the first confirmed valid state only after checking the initial report. */
     if (current_state != STATE_FAULT) {
         initial_report_sent = true;
     }
 
-    /*
-     * Send the confirmed event.
-     */
-    if (
-        event_type != EVENT_NONE &&
-        should_emit(event_type)
-    ) {
+    if (emit) {
         out_event->type = event_type;
 
         last_notification_time =

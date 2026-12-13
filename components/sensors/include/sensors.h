@@ -15,15 +15,6 @@
 #define SENSOR_SOIL_ADC_UNIT ADC_UNIT_1
 #define SENSOR_SOIL_ADC_CHAN ADC_CHANNEL_6
 
-/* Soil moisture calibration defaults */
-#ifndef CONFIG_SOIL_RAW_DRY
-#define CONFIG_SOIL_RAW_DRY 2800
-#endif
-
-#ifndef CONFIG_SOIL_RAW_WET
-#define CONFIG_SOIL_RAW_WET 1200
-#endif
-
 typedef struct {
 
     float temp_c;

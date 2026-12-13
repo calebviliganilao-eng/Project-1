@@ -101,11 +101,11 @@ float soil_raw_to_pct(int raw)
 
     /*
      * Simulation mapping:
-     * 0    = 0% moisture
+     * 0    = 100% moisture
      * 2048 = approximately 50%
-     * 4095 = 100% moisture
+     * 4095 = 0% moisture
      */
-    float moisture = ((float)raw / POT_ADC_MAX) * 100.0f;
+    float moisture = ((float)(POT_ADC_MAX - raw) / POT_ADC_MAX) * 100.0f;
 
     if (moisture < 0.0f) {
         moisture = 0.0f;

@@ -26,7 +26,7 @@ static const char *TAG = "main";
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "Booting Smart Plant Monitoring System...");
+    ESP_LOGI(TAG, "Booting Smart Plant Monitoring System - Caleb Viliganilao...");
 
     ESP_ERROR_CHECK(notification_sync_init());
 
