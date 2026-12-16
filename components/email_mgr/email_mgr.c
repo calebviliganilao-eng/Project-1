@@ -284,6 +284,7 @@ static void create_email_body(
     }
 
     const sensor_reading_t *reading = &message->reading;
+    char moisture[16];
 
     time_t now = time(NULL);
     struct tm local_time;
@@ -314,7 +315,7 @@ static void create_email_body(
         "--------------------------------\r\n"
         "Temperature: %.1f C\r\n"
         "Air Humidity: %.1f %%\r\n"
-        "Soil Moisture: %.1f %%\r\n"
+        "Soil Moisture: %s\r\n"
         "Raw ADC: %d\r\n"
         "\r\n"
         "SENSOR STATUS\r\n"
@@ -330,7 +331,7 @@ static void create_email_body(
         timestamp,
         reading->temp_c,
         reading->rh_pct,
-        reading->moisture_pct,
+        sensors_moisture_text(reading, moisture),
         reading->raw_adc,
         reading->dht_valid ? "VALID" : "FAILED",
         reading->soil_valid ? "VALID" : "FAILED",
@@ -348,7 +349,7 @@ static bool smtp_send_email(const email_message_t *message)
         return false;
     }
 
-    if (!notification_sync_acquire(pdMS_TO_TICKS(30000))) {
+    if (!notification_sync_acquire(pdMS_TO_TICKS(5000))) {
         ESP_LOGE(TAG, "Could not acquire shared TLS lock.");
         return false;
     }
@@ -555,6 +556,7 @@ static bool smtp_send_email(const email_message_t *message)
     }
 
     ESP_LOGI(TAG, "Gmail accepted the email");
+    success = true;
 
     /* QUIT */
     if (!smtp_command(tls, "QUIT\r\n", 221)) {
@@ -597,12 +599,15 @@ static void email_task(void *parameter)
 
             ESP_LOGI(TAG, "Processing Gmail notification");
 
-            bool sent = smtp_send_email(&message);
-
+            bool sent = false;
+            for (int attempt = 0; attempt < 3 && !sent; ++attempt) {
+                if (attempt > 0) vTaskDelay(pdMS_TO_TICKS(2000U << (attempt - 1)));
+                sent = smtp_send_email(&message);
+            }
             if (!sent) {
                 ESP_LOGE(
                     TAG,
-                    "Notification could not be delivered"
+                    "Notification failed after 3 attempts"
                 );
             }
 

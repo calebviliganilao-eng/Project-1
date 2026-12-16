@@ -14,11 +14,10 @@ static const char *TAG = "monitoring";
 #define WET_THRESHOLD_PCT   75.0f
 #define HYSTERESIS_PCT      5.0f
 
-/* Two consecutive readings for faster detection */
-#define CONFIRM_SAMPLES     2
+/* Recommended confirmation for real sensor readings. */
+#define CONFIRM_SAMPLES     3
 
-/* Zero cooldown: confirmed state changes can notify immediately */
-#define COOLDOWN_SECONDS    0
+#define COOLDOWN_SECONDS    (15 * 60)
 
 typedef enum {
     STATE_UNKNOWN = 0,
@@ -32,7 +31,7 @@ static plant_state_t current_state = STATE_UNKNOWN;
 static plant_state_t candidate_state = STATE_UNKNOWN;
 
 static int candidate_count = 0;
-static int64_t last_notification_time = 0;
+static int64_t last_alert_time[EVENT_ALERT_FAULT + 1];
 
 static bool initial_report_sent = false;
 static bool demo_trigger_flag = false;
@@ -43,7 +42,7 @@ void monitor_init(void)
     candidate_state = STATE_UNKNOWN;
     candidate_count = 0;
 
-    last_notification_time = 0;
+    memset(last_alert_time, 0, sizeof(last_alert_time));
     initial_report_sent = false;
     demo_trigger_flag = false;
 
@@ -97,18 +96,18 @@ static plant_state_t classify_reading(
 
     } else if (current_state == STATE_DRY) {
 
-        /*
-         * Recover from DRY when moisture rises above 35%.
-         */
+        if (moisture > (WET_THRESHOLD_PCT + HYSTERESIS_PCT)) {
+            return STATE_WET;
+        }
         if (moisture > (DRY_THRESHOLD_PCT + HYSTERESIS_PCT)) {
             return STATE_NORMAL;
         }
 
     } else if (current_state == STATE_WET) {
 
-        /*
-         * Recover from WET when moisture drops below 70%.
-         */
+        if (moisture < (DRY_THRESHOLD_PCT - HYSTERESIS_PCT)) {
+            return STATE_DRY;
+        }
         if (moisture < (WET_THRESHOLD_PCT - HYSTERESIS_PCT)) {
             return STATE_NORMAL;
         }
@@ -153,31 +152,15 @@ static bool should_emit(plant_event_type_t type)
         return !initial_report_sent;
     }
 
-    /*
-     * Recovery notifications are never blocked by cooldown.
-     */
-    if (type == EVENT_RECOVERY) {
-        return true;
-    }
-
-    /*
-     * Cooldown is configurable.
-     * Currently zero, allowing confirmed state changes immediately.
-     */
-    if (COOLDOWN_SECONDS > 0) {
-
+    if (type == EVENT_ALERT_DRY || type == EVENT_ALERT_WET || type == EVENT_ALERT_FAULT) {
         int64_t now = esp_timer_get_time() / 1000000;
-
-        if (
-            last_notification_time != 0 &&
-            (now - last_notification_time) < COOLDOWN_SECONDS
-        ) {
-            ESP_LOGD(
+        if (last_alert_time[type] != 0 && now - last_alert_time[type] < COOLDOWN_SECONDS) {
+            ESP_LOGI(
                 TAG,
-                "Cooldown active. Skipping event type %d",
-                type
+                "Cooldown active for alert %d, %lld seconds remaining",
+                type,
+                (long long)(COOLDOWN_SECONDS - (now - last_alert_time[type]))
             );
-
             return false;
         }
     }
@@ -198,13 +181,18 @@ bool monitor_evaluate(
 
     /*
      * State confirmation:
-     * The same observed state must appear twice consecutively.
+     * The same observed state must appear three times consecutively.
      */
     if (observed_state == candidate_state) {
         candidate_count++;
     } else {
         candidate_state = observed_state;
         candidate_count = 1;
+        ESP_LOGI(TAG, "State candidate %d, confirmation 1/%d", candidate_state, CONFIRM_SAMPLES);
+    }
+
+    if (candidate_count == CONFIRM_SAMPLES) {
+        ESP_LOGI(TAG, "State %d confirmed; current state %d", candidate_state, current_state);
     }
 
     /*
@@ -300,8 +288,9 @@ bool monitor_evaluate(
     if (emit) {
         out_event->type = event_type;
 
-        last_notification_time =
-            esp_timer_get_time() / 1000000;
+        if (event_type == EVENT_ALERT_DRY || event_type == EVENT_ALERT_WET || event_type == EVENT_ALERT_FAULT) {
+            last_alert_time[event_type] = esp_timer_get_time() / 1000000;
+        }
 
         ESP_LOGI(
             TAG,

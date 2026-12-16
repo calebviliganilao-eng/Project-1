@@ -4,12 +4,14 @@
 #include "wifi_mgr.h"
 #include "mqtt_mgr.h"
 #include "discord_mgr.h"
+#include "telegram_mgr.h"
 #include "email_mgr.h"
 #include "callmebot_mgr.h"
 #include "mastodon_mgr.h"
 #include "notification_sync.h"
 #include "sensor_task.h"
 #include "system_time.h"
+#include "../config.h"
 
 #include "esp_log.h"
 #include "esp_err.h"
@@ -69,6 +71,7 @@ void app_main(void)
 
     /* 3. Initialize MQTT. */
 
+    #if CONFIG_MQTT_ENABLED
     esp_err_t mqtt_err = mqtt_mgr_init();
 
     if (mqtt_err == ESP_OK) {
@@ -80,6 +83,7 @@ void app_main(void)
             esp_err_to_name(mqtt_err)
         );
     }
+    #endif
 
     /* 4. Initialize Discord. */
 
@@ -95,8 +99,13 @@ void app_main(void)
         );
     }
 
+    #if CONFIG_TELEGRAM_ENABLED
+    ESP_ERROR_CHECK(telegram_mgr_init());
+    #endif
+
     /* 5. Initialize Gmail. */
 
+    #if CONFIG_GMAIL_ENABLED
     esp_err_t email_err = email_mgr_init();
 
     if (email_err == ESP_OK) {
@@ -108,9 +117,11 @@ void app_main(void)
             esp_err_to_name(email_err)
         );
     }
+    #endif
 
     /* 6. Initialize CallMeBot. */
 
+    #if CONFIG_CALLMEBOT_ENABLED
     esp_err_t callmebot_err = callmebot_mgr_init();
 
     if (callmebot_err == ESP_OK) {
@@ -122,9 +133,11 @@ void app_main(void)
             esp_err_to_name(callmebot_err)
         );
     }
+    #endif
 
     /* 7. Initialize Mastodon. */
 
+    #if CONFIG_MASTODON_ENABLED
     esp_err_t mastodon_err = mastodon_mgr_init();
 
     if (mastodon_err == ESP_OK) {
@@ -136,6 +149,7 @@ void app_main(void)
             esp_err_to_name(mastodon_err)
         );
     }
+    #endif
 
     /* 8. Start sensor monitoring task on Core 1. */
 

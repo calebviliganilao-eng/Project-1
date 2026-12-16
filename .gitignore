@@ -19,3 +19,4 @@ config.h
 build-caleb.log
 check-caleb.log
 upload-caleb.log
+test-caleb.log

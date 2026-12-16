@@ -1,5 +1,15 @@
 #pragma once
 
+// Set to 1 only after the matching credentials below are configured.
+#define CONFIG_MQTT_ENABLED 0
+#define CONFIG_GMAIL_ENABLED 0
+#define CONFIG_TELEGRAM_ENABLED 0
+#define CONFIG_DISCORD_ENABLED 0
+#define SECRET_TG_BOT_TOKEN "YOUR_TELEGRAM_BOT_TOKEN"
+#define SECRET_TG_CHAT_ID "YOUR_TELEGRAM_CHAT_ID"
+#define CONFIG_CALLMEBOT_ENABLED 0
+#define CONFIG_MASTODON_ENABLED 0
+
 // ---- MQTT Broker ----
 #define CONFIG_MQTT_BROKER_URI      "mqtts://broker.mqtty.com:8883"
 #define CONFIG_MQTT_USERNAME        "YOUR_MQTT_USERNAME"
@@ -16,7 +26,6 @@
 #define CONFIG_WIFI_PASSWORD     "YOUR_WIFI_PASSWORD"
 
 // ---- Discord Webhook (replaces Telegram) ----
-#define CONFIG_DISCORD_ENABLED 1 // Set to 0 to disable Discord notifications.
 // Get it from Discord: Channel Settings → Integrations → Webhooks → New Webhook → Copy URL
 // WARNING: The URL itself is the credential. Keep it secret.
 #define CONFIG_DISCORD_WEBHOOK_URL "https://discord.com/api/webhooks/YOUR_WEBHOOK_ID/YOUR_WEBHOOK_TOKEN"

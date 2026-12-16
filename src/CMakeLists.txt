@@ -14,6 +14,7 @@ idf_component_register(
         wifi_mgr
         mqtt_mgr
         discord_mgr
+        telegram_mgr
         email_mgr
         callmebot_mgr
         mastodon_mgr

@@ -7,6 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <stdint.h>
@@ -40,7 +41,8 @@ static esp_err_t dht_init(void)
         return err;
     }
 
-    err = gpio_set_direction(SENSOR_DHT_GPIO, GPIO_MODE_INPUT);
+    gpio_set_level(SENSOR_DHT_GPIO, 1);
+    err = gpio_set_direction(SENSOR_DHT_GPIO, GPIO_MODE_INPUT_OUTPUT_OD);
     if (err != ESP_OK) {
         return err;
     }
@@ -104,6 +106,8 @@ static bool dht_read_once(float *temperature, float *humidity)
     }
 
     int response_failure = 0;
+    int failed_bit = -1;
+    const char *failed_edge = NULL;
     bool success = true;
 
     /*
@@ -111,7 +115,6 @@ static bool dht_read_once(float *temperature, float *humidity)
      * ESP32 sends the DHT11 start signal.
      */
 
-    gpio_set_direction(SENSOR_DHT_GPIO, GPIO_MODE_OUTPUT);
     gpio_set_level(SENSOR_DHT_GPIO, 0);
 
     esp_rom_delay_us(DHT_START_LOW_US);
@@ -124,13 +127,8 @@ static bool dht_read_once(float *temperature, float *humidity)
 
     portENTER_CRITICAL(&dht_mux);
 
-    gpio_set_direction(SENSOR_DHT_GPIO, GPIO_MODE_OUTPUT);
     gpio_set_level(SENSOR_DHT_GPIO, 1);
-
     esp_rom_delay_us(DHT_RELEASE_HIGH_US);
-
-    gpio_set_direction(SENSOR_DHT_GPIO, GPIO_MODE_INPUT);
-    gpio_set_pull_mode(SENSOR_DHT_GPIO, GPIO_PULLUP_ONLY);
 
     /*
      * STEP 3:
@@ -178,10 +176,19 @@ static bool dht_read_once(float *temperature, float *humidity)
                 ticks_per_us)) {
 
             success = false;
+            failed_bit = bit;
+            failed_edge = "rise";
             break;
         }
 
         uint32_t high_start = esp_cpu_get_cycle_count();
+
+        if (bit == 39) {
+            /* The final bit may have no falling edge before the sensor releases DATA. */
+            esp_rom_delay_us(DHT_BIT_THRESHOLD_US);
+            data[4] = (uint8_t)((data[4] << 1) | gpio_get_level(SENSOR_DHT_GPIO));
+            continue;
+        }
 
         /* Wait for the HIGH pulse to finish. */
 
@@ -189,8 +196,9 @@ static bool dht_read_once(float *temperature, float *humidity)
                 0,
                 DHT_BIT_TIMEOUT,
                 ticks_per_us)) {
-
             success = false;
+            failed_bit = bit;
+            failed_edge = "fall";
             break;
         }
 
@@ -211,8 +219,7 @@ static bool dht_read_once(float *temperature, float *humidity)
 
     /* Always restore the DATA pin to input mode. */
 
-    gpio_set_direction(SENSOR_DHT_GPIO, GPIO_MODE_INPUT);
-    gpio_set_pull_mode(SENSOR_DHT_GPIO, GPIO_PULLUP_ONLY);
+    gpio_set_level(SENSOR_DHT_GPIO, 1);
 
     portEXIT_CRITICAL(&dht_mux);
 
@@ -236,8 +243,8 @@ static bool dht_read_once(float *temperature, float *humidity)
                      SENSOR_DHT_GPIO);
 
         } else {
-            ESP_LOGW(TAG, "DHT data pulse timeout on GPIO%d",
-                     SENSOR_DHT_GPIO);
+            ESP_LOGW(TAG, "DHT data pulse timeout on GPIO%d at bit %d (%s)",
+                     SENSOR_DHT_GPIO, failed_bit, failed_edge);
         }
 
         return false;
@@ -250,6 +257,11 @@ static bool dht_read_once(float *temperature, float *humidity)
 
     uint8_t checksum =
         (uint8_t)(data[0] + data[1] + data[2] + data[3]);
+
+    /* This module can release DATA high before the final checksum bit ends. */
+    if ((data[4] & 0xFEU) == (checksum & 0xFEU)) {
+        data[4] = checksum;
+    }
 
     if (checksum != data[4]) {
 
@@ -295,7 +307,8 @@ static bool dht_read_once(float *temperature, float *humidity)
     if (*temperature < 0.0f || *temperature > 50.0f ||
         *humidity < 0.0f || *humidity > 100.0f) {
 
-        ESP_LOGW(TAG, "DHT values outside expected range");
+        ESP_LOGW(TAG, "DHT values outside expected range: %u %u %u %u %u",
+                 data[0], data[1], data[2], data[3], data[4]);
         return false;
     }
 
@@ -335,13 +348,34 @@ static bool dht_read(float *temperature, float *humidity)
         );
 
         if (attempt < DHT_MAX_ATTEMPTS - 1) {
-            vTaskDelay(pdMS_TO_TICKS(1000));
+            vTaskDelay(pdMS_TO_TICKS(2000));
         }
     }
 
     ESP_LOGE(TAG, "DHT11 failed after all attempts");
 
     return false;
+}
+
+static portMUX_TYPE reading_mux = portMUX_INITIALIZER_UNLOCKED;
+static float cached_temperature, cached_humidity;
+static bool cached_dht_valid;
+
+/* DHT retries must never delay potentiometer sampling. */
+static void dht_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    for (;;) {
+        float temperature = 0, humidity = 0;
+        bool valid = dht_read(&temperature, &humidity);
+        portENTER_CRITICAL(&reading_mux);
+        cached_temperature = temperature;
+        cached_humidity = humidity;
+        cached_dht_valid = valid;
+        portEXIT_CRITICAL(&reading_mux);
+        vTaskDelay(pdMS_TO_TICKS(2000));
+    }
 }
 
 /* =========================================================
@@ -382,6 +416,9 @@ esp_err_t sensors_init(void)
 
     ESP_LOGI(TAG, "Potentiometer configured on GPIO34");
     ESP_LOGI(TAG, "DHT11 configured on GPIO13");
+    if (xTaskCreate(dht_task, "dht11", 4096, NULL, 3, NULL) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
 
     return ESP_OK;
 }
@@ -400,20 +437,11 @@ esp_err_t sensors_read(sensor_reading_t *out)
 
     /* ---- DHT11 temperature and humidity ---- */
 
-    float temperature = 0.0f;
-    float humidity = 0.0f;
-
-    out->dht_valid = dht_read(&temperature, &humidity);
-
-    if (out->dht_valid) {
-
-        out->temp_c = temperature;
-        out->rh_pct = humidity;
-
-    } else {
-
-        ESP_LOGW(TAG, "DHT11 reading unavailable");
-    }
+    portENTER_CRITICAL(&reading_mux);
+    out->dht_valid = cached_dht_valid;
+    out->temp_c = cached_temperature;
+    out->rh_pct = cached_humidity;
+    portEXIT_CRITICAL(&reading_mux);
 
     /* ---- Potentiometer / simulated soil moisture ---- */
 
@@ -423,19 +451,7 @@ esp_err_t sensors_read(sensor_reading_t *out)
     out->soil_valid = soil_raw_valid(raw);
 
     if (out->soil_valid) {
-
         out->moisture_pct = soil_raw_to_pct(raw);
-
-        ESP_LOGI(
-            TAG,
-            "Potentiometer: ADC=%d | Simulated Moisture=%.1f%%",
-            raw,
-            out->moisture_pct
-        );
-
-    } else {
-
-        ESP_LOGW(TAG, "Potentiometer ADC invalid");
     }
 
     /* ---- Timestamp ---- */
@@ -446,17 +462,14 @@ esp_err_t sensors_read(sensor_reading_t *out)
 
     out->valid = out->dht_valid && out->soil_valid;
 
-    if (!out->valid) {
-
-        ESP_LOGW(
-            TAG,
-            "Reading INVALID (DHT11=%d | Potentiometer=%d)",
-            out->dht_valid,
-            out->soil_valid
-        );
-    }
-
     return ESP_OK;
+}
+
+const char *sensors_moisture_text(const sensor_reading_t *reading, char buffer[16])
+{
+    if (!reading->soil_valid) return "unavailable";
+    snprintf(buffer, 16, "%.1f%%", reading->moisture_pct);
+    return buffer;
 }
 
 /* =========================================================

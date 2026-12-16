@@ -165,7 +165,7 @@ static esp_err_t discord_send_http(
         .crt_bundle_attach = esp_crt_bundle_attach
     };
 
-    if (!notification_sync_acquire(pdMS_TO_TICKS(30000))) {
+    if (!notification_sync_acquire(pdMS_TO_TICKS(5000))) {
         return ESP_ERR_TIMEOUT;
     }
 
@@ -264,12 +264,15 @@ static void discord_notification_task(void *pvParameters)
                 );
             }
 
-            esp_err_t err = discord_send_http(&message);
-
+            esp_err_t err = ESP_FAIL;
+            for (int attempt = 0; attempt < 3 && err != ESP_OK; ++attempt) {
+                if (attempt > 0) vTaskDelay(pdMS_TO_TICKS(2000U << (attempt - 1)));
+                err = discord_send_http(&message);
+            }
             if (err != ESP_OK) {
                 ESP_LOGW(
                     TAG,
-                    "Discord message was not delivered."
+                    "Discord message failed after 3 attempts."
                 );
             }
         }

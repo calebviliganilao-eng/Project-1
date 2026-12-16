@@ -234,6 +234,7 @@ static bool process_message(const callmebot_message_t *message)
         );
     } else {
         const sensor_reading_t *r = &message->reading;
+        char moisture[16];
 
         snprintf(
             text,
@@ -243,7 +244,7 @@ static bool process_message(const callmebot_message_t *message)
             "Reason: %s\n"
             "Temperature: %.1f C\n"
             "Air Humidity: %.1f%%\n"
-            "Soil Moisture: %.1f%%\n"
+            "Soil Moisture: %s\n"
             "Raw ADC: %d\n"
             "DHT Sensor: %s\n"
             "Soil Sensor: %s",
@@ -251,7 +252,7 @@ static bool process_message(const callmebot_message_t *message)
             message->event.message_reason,
             r->temp_c,
             r->rh_pct,
-            r->moisture_pct,
+            sensors_moisture_text(r, moisture),
             r->raw_adc,
             r->dht_valid ? "VALID" : "FAILED",
             r->soil_valid ? "VALID" : "FAILED"

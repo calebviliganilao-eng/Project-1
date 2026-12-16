@@ -4,9 +4,11 @@
 #include "monitoring.h"
 #include "mqtt_mgr.h"
 #include "discord_mgr.h"
+#include "telegram_mgr.h"
 #include "email_mgr.h"
 #include "callmebot_mgr.h"
 #include "mastodon_mgr.h"
+#include "../config.h"
 
 #include "esp_log.h"
 #include "esp_err.h"
@@ -27,6 +29,8 @@ void sensor_monitor_task(void *pvParameters)
     ESP_LOGI(TAG, "Moisture input: SIMULATED");
 
     vTaskDelay(pdMS_TO_TICKS(2000));
+    TickType_t last_publish = xTaskGetTickCount();
+    TickType_t next_sample = last_publish;
 
     while (1)
     {
@@ -36,8 +40,12 @@ void sensor_monitor_task(void *pvParameters)
 
         if (err == ESP_OK)
         {
-            if (reading.valid)
+            if (reading.soil_valid) {
+                ESP_LOGI(TAG, "ADC: %d | Soil moisture: %.1f%%", reading.raw_adc, reading.moisture_pct);
+            }
+            if (reading.valid && xTaskGetTickCount() - last_publish >= pdMS_TO_TICKS(2000))
             {
+                last_publish = xTaskGetTickCount();
                 ESP_LOGI(
                     TAG,
                     "DHT11: %.1f C | RH: %.1f %% | ADC: %d | Simulated Moisture: %.1f%%",
@@ -47,12 +55,14 @@ void sensor_monitor_task(void *pvParameters)
                     reading.moisture_pct
                 );
 
+                #if CONFIG_MQTT_ENABLED
                 if (!mqtt_mgr_publish_reading(&reading))
                 {
                     ESP_LOGW(TAG, "MQTT reading queue unavailable or full.");
                 }
+                #endif
             }
-            else
+            else if (!reading.valid)
             {
                 ESP_LOGW(
                     TAG,
@@ -66,11 +76,12 @@ void sensor_monitor_task(void *pvParameters)
 
             if (monitor_evaluate(&reading, &event))
             {
+                char moisture[16];
                 ESP_LOGI(
                     TAG,
-                    "PLANT EVENT: Type=%d | Moisture=%.1f%%",
+                    "PLANT EVENT: Type=%d | Moisture=%s",
                     event.type,
-                    reading.moisture_pct
+                    sensors_moisture_text(&reading, moisture)
                 );
 
                 if (!discord_mgr_send_event(&event, &reading))
@@ -78,20 +89,32 @@ void sensor_monitor_task(void *pvParameters)
                     ESP_LOGW(TAG, "Discord event could not be queued.");
                 }
 
+                #if CONFIG_TELEGRAM_ENABLED
+                if (!telegram_mgr_send_event(&event, &reading)) {
+                    ESP_LOGW(TAG, "Telegram event could not be queued.");
+                }
+                #endif
+
+                #if CONFIG_GMAIL_ENABLED
                 if (!email_mgr_send_event(&event, &reading))
                 {
                     ESP_LOGW(TAG, "Gmail event could not be queued.");
                 }
+                #endif
 
+                #if CONFIG_CALLMEBOT_ENABLED
                 if (!callmebot_mgr_send_event(&event, &reading))
                 {
                     ESP_LOGW(TAG, "CallMeBot event could not be queued.");
                 }
+                #endif
 
+                #if CONFIG_MASTODON_ENABLED
                 if (!mastodon_mgr_send_event(&event, &reading))
                 {
                     ESP_LOGW(TAG, "Mastodon event could not be queued.");
                 }
+                #endif
             }
         }
         else
@@ -103,6 +126,6 @@ void sensor_monitor_task(void *pvParameters)
             );
         }
 
-        vTaskDelay(pdMS_TO_TICKS(2000));
+        vTaskDelayUntil(&next_sample, pdMS_TO_TICKS(5000));
     }
 }

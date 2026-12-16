@@ -173,7 +173,7 @@ static void wifi_reconnect_task(void *pvParameters)
          */
         ulTaskNotifyTake(
             pdTRUE,
-            portMAX_DELAY
+            pdMS_TO_TICKS(WIFI_RECONNECT_INITIAL_MS)
         );
 
         /* Reset backoff after successful connection. */
@@ -256,11 +256,14 @@ static void wifi_event_handler(
 
                 break;
 
-            case WIFI_EVENT_STA_DISCONNECTED:
+            case WIFI_EVENT_STA_DISCONNECTED: {
+
+                wifi_event_sta_disconnected_t *disconnected = event_data;
 
                 ESP_LOGW(
                     TAG,
-                    "Wi-Fi disconnected"
+                    "Wi-Fi disconnected, reason=%d",
+                    disconnected != NULL ? disconnected->reason : -1
                 );
 
                 xEventGroupClearBits(
@@ -273,6 +276,7 @@ static void wifi_event_handler(
                 }
 
                 break;
+            }
 
             default:
                 break;

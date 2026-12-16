@@ -37,4 +37,6 @@ esp_err_t sensors_init(void);
 
 esp_err_t sensors_read(sensor_reading_t *out);
 
+const char *sensors_moisture_text(const sensor_reading_t *reading, char buffer[16]);
+
 void sensors_calibration_mode(void);

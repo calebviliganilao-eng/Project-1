@@ -1,6 +1,6 @@
 # Smart Plant Monitoring System — Caleb Viliganilao
 
-An ESP32 plant-condition monitor built on **ESP-IDF** and **FreeRTOS**. It samples air temperature, relative humidity and a soil-moisture input, classifies the plant's condition, publishes readings over **MQTT**, and sends event-driven alerts through **Gmail, WhatsApp, Discord and Mastodon**.
+An ESP32 plant-condition monitor built on **ESP-IDF** and **FreeRTOS**. It samples air temperature, relative humidity and a potentiometer-based moisture input, classifies plant condition, and supports event-driven notifications through **Gmail, Telegram and Discord**. MQTT, CallMeBot and Mastodon integrations are also available and can be enabled in the local configuration.
 
 | | |
 |---|---|
@@ -39,8 +39,8 @@ An ESP32 plant-condition monitor built on **ESP-IDF** and **FreeRTOS**. It sampl
 - Three-state classification (**DRY / NORMAL / WET**) with hysteresis and state confirmation.
 - Concurrent firmware: sensing, monitoring and notification run as separate FreeRTOS tasks connected by queues, so a slow network call never blocks sensing.
 - Automatic Wi-Fi reconnection and SNTP time synchronisation.
-- Sensor data published to an MQTT broker.
-- Alerts delivered to four independent channels, all of which are free to use.
+- Optional sensor-data publishing over MQTT.
+- Configurable notifications with up to three attempts after temporary service failures.
 - TLS with certificate verification for outbound connections; secrets kept out of version control.
 
 ## 2. Deviations from the project brief
@@ -111,10 +111,10 @@ Notes:
 
 | Item | Value |
 |---|---|
-| Sensing period | Periodic sensor monitoring task; exact interval not verified in the current source. |
+| Sensing period | 5 seconds. |
 | Tasks, priorities and stack sizes | sensor_monitor_task: priority 5, stack 4096 bytes, Core 1. email_task: stack 16384 bytes. callmebot_task: stack 16384 bytes. Discord, Mastodon and MQTT task priorities and stack sizes: not verified. |
 | Queues | CallMeBot notification queue: 5 messages. Notification messages contain is_test, plant_event_t and sensor_reading_t fields. Other queue names, item types and lengths: not verified. |
-| Other synchronisation | FreeRTOS mutex initialized through notification_sync_init() and used by Gmail, CallMeBot, Discord and Mastodon to coordinate outbound network connections |
+| Other synchronisation | FreeRTOS mutex initialized through notification_sync_init() and used by Gmail, Telegram, CallMeBot, Discord and Mastodon to coordinate outbound network connections |
 | Data ownership | Plant events and sensor readings are copied into notification queue message structures. The receiving notification task processes its own queued copy. |
 
 
@@ -126,7 +126,9 @@ The system converts the potentiometer's raw ADC reading into a simulated soil-mo
 
 ```c
 moisture_pct = clamp(
-    (4095 - raw) * 100 / 4095,
+    raw >= POT_MIDDLE_ADC
+        ? 50.0f * (POT_LEFT_ADC - raw) / (POT_LEFT_ADC - POT_MIDDLE_ADC)
+        : 50.0f + 50.0f * (POT_MIDDLE_ADC - raw) / (POT_MIDDLE_ADC - POT_RIGHT_ADC),
     0,
     100
 );
@@ -136,13 +138,14 @@ moisture_pct = clamp(
 
 | Parameter | Value |
 |---|---|
-| ADC endpoints | 4095 = 0% simulated moisture; 0 = 100% |
-| Response direction | Higher raw ADC values indicate DRY conditions; lower raw ADC values indicate WET conditions. |
+| ADC calibration | Measured left 4095 = 0%, middle 3400 = 50%, right 0 = 100%. Set these in `components/sensors/include/soil_logic.h` if the hardware changes. |
+| Response direction | Fully left gives 0%, the calibrated middle gives 50%, and fully right gives 100%. Each half uses linear interpolation. Intermediate physical angles are approximate. |
 | DRY threshold | Moisture below 30% |
 | NORMAL band | Moisture from 30% to 75% |
 | WET threshold | Moisture above 75% |
 | Hysteresis band | 5% |
-| Confirmation | 2 consecutive valid readings before confirming a state change. |
+| Confirmation | 3 consecutive valid readings before confirming a state change. |
+| Sampling interval | 5 seconds, matching the project brief's recommended default. |
 
 ### Sensor validation
 
@@ -151,21 +154,24 @@ The system validates sensor readings before using them for plant-condition class
 - DHT11 readings are checked for successful acquisition.
 - Temperature values are checked against the valid physical range of -40°C to 80°C.
 - Relative humidity values are checked against the valid range of 0% to 100%.
-- Soil ADC readings are checked against the configured valid range.
+- Every 5 seconds the ESP32 samples GPIO34 in a fresh burst. At least 24 of 31 samples must be within 64 ADC counts of the median. Only those samples contribute to the result. Previous knob positions do not affect the next reading.
+- If the serial monitor shows `GPIO34 unstable` or the ADC jumps across its range with the knob still, disconnect power and check the wiper, 3V3 and common ground before calibration.
 - Invalid sensor readings are flagged and produce a SENSOR FAULT event instead of being treated as normal readings.
 
 ### Hysteresis and state confirmation
 
 Hysteresis prevents frequent switching between plant conditions when readings fluctuate near a threshold.
 
-The system requires two consecutive valid readings before confirming a state change.
+The system requires three consecutive valid readings before confirming a state change.
 
 | Current state | Condition | Result |
 |---|---|---|
 | NORMAL | Moisture below 25% | DRY |
 | NORMAL | Moisture above 80% | WET |
-| DRY | Moisture above 35% | NORMAL |
-| WET | Moisture below 70% | NORMAL |
+| DRY | Above 35% through 80% | NORMAL |
+| DRY | Above 80% | WET |
+| WET | From 25% to below 70% | NORMAL |
+| WET | Below 25% | DRY |
 | UNKNOWN or FAULT | Moisture below 30% | DRY candidate |
 | UNKNOWN or FAULT | Moisture above 75% | WET candidate |
 
@@ -191,7 +197,7 @@ The system generates notifications when a significant plant-condition event occu
 
 ### Notification cooldown
 
-The cooldown is **0 seconds**. Confirmed state changes can notify immediately; remaining in the same state does not generate repeated events.
+The cooldown is **15 minutes per alert type** for repeated dry, wet, or sensor-fault alerts. Initial reports and recovery notifications remain immediate. State detection continues during the cooldown.
 
 Demo triggers can bypass the cooldown for demonstration purposes.
 
@@ -209,13 +215,14 @@ Each notification contains the following information:
 
 ### Notification channels
 
-The project uses four notification channels:
+Available notification channels. Enable a service only after adding its credentials to the ignored local `config.h`:
 
 | Channel | Mechanism | Success indicator |
 |---|---|---|
 | Gmail | SMTP over TLS using a Google App Password | Authentication accepted, message accepted, `Email sent successfully` |
-| WhatsApp | CallMeBot HTTP request | HTTP 210 (request accepted) |
+| Telegram | Telegram Bot API | HTTP 200 |
 | Discord | Discord webhook | HTTP 204 |
+| WhatsApp (optional) | CallMeBot HTTP request | HTTP 210 (request accepted) |
 | Mastodon | `POST /api/v1/statuses` | HTTP 200 |
 
 ### MQTT communication
@@ -237,7 +244,7 @@ Notification tasks operate separately from the sensor-monitoring process.
 
 This allows the ESP32 to continue monitoring sensor readings while external notification services process requests.
 
-A shared synchronization mechanism coordinates outbound notification sessions across the notification channels.
+A shared synchronization mechanism coordinates outbound notification sessions across the notification channels. Each enabled channel retries a failed send up to three times with a short backoff.
 
 
 ## 7. Security
@@ -306,7 +313,7 @@ Generated or local files that are not part of the source tree: `.pio/` (Platform
 
 ### Configure
 
-1. This local copy includes an ignored `config.h` with placeholders. Edit it with your own credentials. On a fresh clone, copy `config.example.h` to `config.h`.
+1. On a fresh clone, copy `config.example.h` to `config.h`, then enter your own credentials. `config.h` is ignored by Git.
 2. Fill in the values below. Never commit this file.
 
 | Setting | Where to get it |
@@ -324,15 +331,16 @@ Generated or local files that are not part of the source tree: `.pio/` (Platform
 - Board: regular ESP32 DevKit; DHT11 DATA on GPIO13; potentiometer wiper on GPIO34. Use 3.3 V and common ground.
 - MQTT client ID: `caleb-viliganilao-plant01-esp32`.
 - MQTT subscriptions: `bca152/caleb-viliganilao/plant01/#`.
-- Fill in your own Wi-Fi and notification-service values in `config.h`; placeholders do not connect to your accounts.
+- Enable only the services you use in `config.h`. Gmail and Discord are enabled in the example; MQTT, CallMeBot and Mastodon are disabled.
 - This copy pins PlatformIO Espressif32 6.4.0 / ESP-IDF 5.1.1 and places build output outside paths containing spaces.
 - Validation on 2026-12-13: `pio run` passed without compiler warnings; `pio check` passed across `src/` and `components/` with 0 high, 0 medium and 35 low unused-function findings.
-- No hardware has been flashed or tested as part of preparing this copy.
+- ESP32 hardware was flashed and Discord returned HTTP 204 on an earlier local test. Configure your own accounts before repeating it.
 
 ### Build, flash, monitor
 
 ```powershell
-pio run                              # build
+pio run -e esp32dev                  # build firmware
+pio test                             # PC unit tests; no ESP32 required
 pio check                            # static analysis; no ESP32 required
 pio run -t upload --upload-port COM3  # flash; replace COM3 with your port
 pio device monitor -p COM3 -b 115200 # replace COM3 with your port
